@@ -1,17 +1,28 @@
-name: Build APK
-on: [push]
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: 'stable'
-      - run: flutter pub get
-      - run: dart run flutter_launcher_icons
-      - run: flutter build apk --release
-      - uses: actions/upload-artifact@v4
-        with:
-          name: likhach-app
-          path: build/app/outputs/flutter-apk/app-release.apk
+name: likhach
+description: ИИ-помощник по ценам и скидкам
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.2
+  shared_preferences: ^2.3.2
+  flutter_tts: ^4.2.0
+  speech_to_text: ^7.0.0
+  mobile_scanner: ^6.0.2
+  url_launcher: ^6.3.1
+
+dev_dependencies:
+  flutter_launcher_icons: ^0.14.1
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "icon.png"
+
+flutter:
+  uses-material-design: true
