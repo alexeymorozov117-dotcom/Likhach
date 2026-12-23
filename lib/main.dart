@@ -22,11 +22,10 @@ class LikhachReply {
   LikhachReply({required this.text, this.productQuery, this.showLinkButton = false});
 }
 
-// ======================= ЖИВЫЕ ОНЛАЙН-МОЗГИ ЛИХАЧА =======================
+// ======================= МОЗГИ И ПОИСК ЛИХАЧА =======================
 class LikhachBrain {
   static final _rnd = Random();
 
-  // Подбор 2-3 живых статусов под тему запроса
   static List<String> buildThinkingSteps(String query) {
     final low = query.toLowerCase();
     final general = [
@@ -80,12 +79,22 @@ class LikhachBrain {
 
     general.shuffle(_rnd);
     specific.shuffle(_rnd);
+    return [general[0], specific[0], general[1]];
+  }
 
-    return [
-      general[0],
-      specific[0],
-      general[1],
-    ];
+  static String _extractCleanTopic(String raw) {
+    var t = raw
+        .replaceAll(RegExp(r'[?!.,«»"()]'), ' ')
+        .replaceAll(
+          RegExp(
+            r'\b(сколько стоит|почем|почём|найди|найти|скидки на|акции на|цена на|где дешевле|где выгоднее|какие|какой|какая|какое|в пятерочке|в пятёрочке|в магните|в чижике|в аптеке|отзывы на|отзывы о|расскажи про|что скажешь про|подскажи|скажи)\b',
+            caseSensitive: false,
+          ),
+          ' ',
+        )
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return t.isEmpty ? raw.replaceAll(RegExp(r'[?!«»"]'), '').trim() : t;
   }
 
   static Future<LikhachReply> ask({
@@ -97,56 +106,68 @@ class LikhachBrain {
     String? lastProductQuery,
   }) async {
     final clean = prompt.trim();
-    final low = clean.toLowerCase();
+    final low = clean.toLowerCase().replaceAll(RegExp(r'[!?.]+$'), '').trim();
 
-    // 1. Разрешение перейти на «ты» или возврат на «Вы»
+    // 1. Смена режима Вы / ты
     if (RegExp(r'(на ты|можешь на ты|давай на ты|обращайся на ты|перейди на ты)').hasMatch(low)) {
       onModeChanged(true);
       return LikhachReply(
-        text: 'Договорились, переходим на «ты»! Теперь мы с тобой в одной команде охотников за жёлтыми ценниками. Что будем проверять в первую очередь?',
+        text: 'Договорились, переходим на ты! Теперь мы с тобой в одной команде охотников за скидками. Какой товар проверим?',
+        productQuery: lastProductQuery,
       );
     }
     if (RegExp(r'(на вы|обращайтесь на вы|давайте на вы|перейдите на вы)').hasMatch(low)) {
       onModeChanged(false);
       return LikhachReply(
-        text: 'Принято! Снова обращаюсь к Вам исключительно на «Вы» и с полным уважением к Вашему кошельку. Какой товар проверим?',
+        text: 'Принято! Снова обращаюсь к Вам на Вы. Какой товар посмотрим?',
+        productQuery: lastProductQuery,
       );
     }
 
-    // 2. Согласие открыть ссылку после вопроса Лихача
-    if (lastProductQuery != null &&
-        RegExp(r'^(да|давай|конечно|хочу|скинь|дай|покажи|ссылку|давай ссылку|скинь ссылку|ок|ага|угу|можно)[!?. ]*$').hasMatch(low)) {
+    // 2. Отказ от ссылки
+    if (RegExp(r'^(нет|не надо|не нужно|не хочу|не хочу ссылку|без ссылки|обойдусь|не стоит)$').hasMatch(low)) {
       return LikhachReply(
         text: isInformal
-            ? 'Держи! Нажимай на яркую кнопку прямо под моим сообщением — открою страницу с «$lastProductQuery» в твоём браузере!'
-            : 'Пожалуйста! Нажмите на яркую кнопку прямо под моим сообщением — откроется страница с «$lastProductQuery» в Вашем браузере!',
+            ? 'Понял, без проблем, ссылку не даю! Какой ещё товар посмотрим?'
+            : 'Понял Вас, без проблем — ссылку не даю! Какой ещё товар посмотрим?',
+        productQuery: lastProductQuery,
+      );
+    }
+
+    // 3. Согласие на ссылку
+    if (lastProductQuery != null &&
+        RegExp(r'^(да|давай|конечно|хочу|скинь|дай|покажи|ссылку|дай ссылку|давай ссылку|скинь ссылку|ок|ага|угу|можно|хочу ссылку)$').hasMatch(low)) {
+      return LikhachReply(
+        text: isInformal
+            ? 'Держи! Нажимай на жёлтую кнопку прямо под сообщением — открою страницу с товаром $lastProductQuery в твоём браузере!'
+            : 'Пожалуйста! Нажмите на жёлтую кнопку прямо под сообщением — откроется страница с товаром $lastProductQuery в Вашем браузере!',
         productQuery: lastProductQuery,
         showLinkButton: true,
       );
     }
 
-    // 3. Проверка штрихкода
+    // 4. Штрихкод
     final barcodeMatch = RegExp(r'\b(\d{8}|\d{12,14})\b').firstMatch(clean);
     if (barcodeMatch != null) {
       return await _handleBarcode(barcodeMatch.group(1)!, cards, isInformal);
     }
 
-    // 4. Калькулятор честной цены за кг/л
+    // 5. Калькулятор веса и цены
     final unitCalc = _tryCalculateUnitPrice(clean, isInformal);
     if (unitCalc != null) {
-      return LikhachReply(text: unitCalc);
+      return LikhachReply(text: unitCalc, productQuery: lastProductQuery);
     }
 
-    // 5. Живой поиск цен/отзывов + уникальная генерация ответа
+    // 6. Поиск по российским каталогам и генерация ответа
     return await _generateLiveResponse(clean, cards, isInformal, history);
   }
-    static String? _tryCalculateUnitPrice(String text, bool isInformal) {
+  static String? _tryCalculateUnitPrice(String text, bool isInformal) {
     final low = text.toLowerCase();
     final pairRegex = RegExp(r'(\d+(?:[.,]\d+)?)\s*(г|гр|кг|мл|л|шт)\b[^0-9]{0,15}(\d+(?:[.,]\d+)?)\s*(?:р|руб|₽)?');
     final matches = pairRegex.allMatches(low).toList();
     if (matches.isEmpty) return null;
 
-    final buf = StringBuffer('🧮 Считаю по-честному, без маркетинговых фокусов!\n\n');
+    final buf = StringBuffer('Считаю по-честному, без маркетинговых фокусов!\n\n');
     double? bestUnit;
     int bestIndex = 0;
 
@@ -181,12 +202,12 @@ class LikhachBrain {
 
     if (matches.length > 1 && bestUnit != null) {
       buf.writeln(isInformal
-          ? '\n🏆 Короче, бери Вариант $bestIndex — он реально выгоднее (${bestUnit.toStringAsFixed(0)} ₽ за полную меру). Не давай себя обхитрить!'
-          : '\n🏆 Советую взять Вариант $bestIndex — он ощутимо выгоднее (${bestUnit.toStringAsFixed(0)} ₽ за полную меру). Так Вы точно не переплатите!');
+          ? '\nКороче, бери Вариант $bestIndex — он реально выгоднее (${bestUnit.toStringAsFixed(0)} ₽ за полную меру)!'
+          : '\nСоветую взять Вариант $bestIndex — он ощутимо выгоднее (${bestUnit.toStringAsFixed(0)} ₽ за полную меру)!');
     } else if (bestUnit != null) {
       buf.writeln(isInformal
-          ? '\n💡 Запомни эту цифру (${bestUnit.toStringAsFixed(0)} ₽) и сравни с ценником на соседней полке!'
-          : '\n💡 Запомните эту цифру (${bestUnit.toStringAsFixed(0)} ₽) — по ней легко понять, честная ли скидка на соседней полке!');
+          ? '\nЗапомни эту цифру (${bestUnit.toStringAsFixed(0)} ₽) и сравни с соседней полкой!'
+          : '\nЗапомните эту цифру (${bestUnit.toStringAsFixed(0)} ₽) — по ней легко проверить соседний ценник!');
     }
     return buf.toString();
   }
@@ -196,7 +217,7 @@ class LikhachBrain {
     String brand = '';
 
     try {
-      final uri = Uri.parse('https://openfoodfacts.org');
+      final uri = Uri.https('world.openfoodfacts.org', '/api/v0/product/$code.json');
       final res = await http.get(uri, headers: {'User-Agent': 'LikhachApp/1.0'}).timeout(const Duration(seconds: 7));
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
@@ -209,11 +230,11 @@ class LikhachBrain {
     } catch (_) {}
 
     final target = productName.isNotEmpty
-        ? (brand.isNotEmpty ? '$productName ($brand)' : productName)
+        ? (brand.isNotEmpty ? '$productName $brand' : productName)
         : code;
 
     final reply = await _generateLiveResponse(
-      productName.isNotEmpty ? 'Расскажи про товар: $target' : 'Штрихкод $code',
+      productName.isNotEmpty ? target : 'штрихкод $code',
       cards,
       isInformal,
       [],
@@ -221,8 +242,8 @@ class LikhachBrain {
     );
 
     final prefix = productName.isNotEmpty
-        ? '📦 По штрихкоду $code я сразу узнал этот товар — это «$target»!\n\n'
-        : '🔍 Штрихкод $code в открытой базе пока прячется, но я пробежался по магазинам:\n\n';
+        ? 'По штрихкоду $code я сразу узнал этот товар — это $target.\n\n'
+        : 'Штрихкод $code в базе пока прячется, но вот что удалось узнать по магазинам:\n\n';
 
     return LikhachReply(
       text: '$prefix${reply.text}',
@@ -230,7 +251,6 @@ class LikhachBrain {
       showLinkButton: false,
     );
   }
-
   static Future<LikhachReply> _generateLiveResponse(
     String userText,
     List<String> cards,
@@ -238,155 +258,201 @@ class LikhachBrain {
     List<Map<String, String>> history, {
     String? forcedProduct,
   }) async {
-    final cleanQuery = (forcedProduct ?? userText)
-        .replaceAll(RegExp(r'(сколько стоит|почем|почём|найди|скидки на|акции на|цена на|где дешевле|отзывы на|отзывы о|расскажи про|что скажешь про)', caseSensitive: false), '')
-        .trim();
-    final target = cleanQuery.isEmpty ? userText : cleanQuery;
+    final target = forcedProduct ?? _extractCleanTopic(userText);
+    final isSimpleGreeting = RegExp(
+      r'^(привет|здравствуй|здравствуйте|хай|салют|ку|добрый день|добрый вечер|доброе утро|как дела|ты кто|кто вы|что умеешь)[!?. ]*$',
+      caseSensitive: false,
+    ).hasMatch(userText.trim());
 
-    final isSimpleGreeting = RegExp(r'^(привет|здравствуй|здравствуйте|хай|салют|ку|добрый день|добрый вечер|доброе утро|как дела|ты кто|кто вы|что умеешь)[!?. ]*$', caseSensitive: false).hasMatch(userText);
+    if (isSimpleGreeting) {
+      final greets = isInformal
+          ? [
+              'Привет! Лихач уже на низком старте! Напиши любой товар или отсканируй штрихкод — пробегусь по ценам и отзывам и расскажу простыми словами!',
+              'Салют! Рад тебя видеть! Какой товар сегодня проверим на честную цену и отзывы покупателей?',
+              'Здорово! Готов помочь сэкономить! Называй продукт, шампунь или лекарство — посмотрим, где сейчас выгоднее!',
+            ]
+          : [
+              'Здравствуйте! Лихач на связи! Назовите любой товар — я проверю цены и отзывы покупателей и всё весело перескажу!',
+              'Доброго дня! Готов помочь Вам сэкономить. Какой товар сегодня посмотрим в Магните, Пятёрочке или Чижике?',
+              'Приветствую Вас! Напишите название товара или отсканируйте штрихкод — с радостью подскажу, где дешевле и какие отзывы!',
+            ];
+      return LikhachReply(text: greets[_rnd.nextInt(greets.length)]);
+    }
 
-    // 1. Собираем свежие цены и отзывы из интернета, если речь о товаре
-    final rawNotes = <String>[];
-    final foundPrices = <double>[];
+    // 1. Собираем реальные цены и отзывы с российских площадок (Поиск Mail.ru и Bing)
+    final snippets = <String>[];
+    final prices = <double>[];
 
-    if (!isSimpleGreeting) {
+    try {
+      final mailUri = Uri.https('go.mail.ru', '/search', {
+        'q': '$target цена акция отзывы магнит пятерочка чижик руб',
+      });
+      final res = await http.get(mailUri, headers: {
+        'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36',
+        'Accept-Language': 'ru-RU,ru;q=0.9',
+      }).timeout(const Duration(seconds: 7));
+
+      if (res.statusCode == 200) {
+        final rawMatches = RegExp(r'<p[^>]*>(.*?)<\/p>', dotAll: true).allMatches(res.body);
+        for (final m in rawMatches) {
+          final txt = m.group(1)!
+              .replaceAll(RegExp(r'<[^>]*>'), ' ')
+              .replaceAll('&quot;', ' ')
+              .replaceAll('&amp;', '&')
+              .replaceAll('&nbsp;', ' ')
+              .replaceAll(RegExp(r'\s+'), ' ')
+              .trim();
+          if (txt.length > 35 && txt.length < 350 && !txt.contains('Mail.ru')) {
+            snippets.add(txt);
+            for (final pm in RegExp(r'(\d{2,5}(?:[.,]\d{1,2})?)\s*(?:₽|руб\.?)').allMatches(txt)) {
+              final val = double.tryParse(pm.group(1)!.replaceAll(',', '.'));
+              if (val != null && val >= 15 && val <= 45000) {
+                prices.add(val);
+              }
+            }
+          }
+          if (snippets.length >= 6) break;
+        }
+      }
+    } catch (_) {}
+
+    if (snippets.isEmpty) {
       try {
-        final searchUrl = Uri.parse('https://duckduckgo.com{Uri.encodeComponent("$target цена отзывы акция магнит пятерочка чижик руб")}');
-        final res = await http.get(searchUrl, headers: {
+        final bingUri = Uri.https('https://bing.com', '/search', {
+          'q': '$target цена отзывы магнит пятерочка чижик',
+          'setlang': 'ru',
+        });
+        final res = await http.get(bingUri, headers: {
           'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36',
+          'Accept-Language': 'ru-RU,ru;q=0.9',
         }).timeout(const Duration(seconds: 7));
 
         if (res.statusCode == 200) {
-          final snippetMatches = RegExp(r'class="result__snippet"[^>]*>(.*?)<\/a>', dotAll: true).allMatches(res.body);
-          for (final m in snippetMatches.take(5)) {
+          final rawMatches = RegExp(r'<p[^>]*>(.*?)<\/p>', dotAll: true).allMatches(res.body);
+          for (final m in rawMatches) {
             final txt = m.group(1)!
                 .replaceAll(RegExp(r'<[^>]*>'), ' ')
-                .replaceAll('&quot;', '"')
+                .replaceAll('&quot;', ' ')
                 .replaceAll('&amp;', '&')
-                .replaceAll('&#x27;', "'")
                 .replaceAll(RegExp(r'\s+'), ' ')
                 .trim();
-            if (txt.length > 15) {
-              rawNotes.add(txt);
+            if (txt.length > 35 && txt.length < 350) {
+              snippets.add(txt);
               for (final pm in RegExp(r'(\d{2,5}(?:[.,]\d{1,2})?)\s*(?:₽|руб\.?)').allMatches(txt)) {
                 final val = double.tryParse(pm.group(1)!.replaceAll(',', '.'));
-                if (val != null && val >= 10 && val <= 50000) {
-                  foundPrices.add(val);
+                if (val != null && val >= 15 && val <= 45000) {
+                  prices.add(val);
                 }
               }
             }
+            if (snippets.length >= 6) break;
           }
         }
       } catch (_) {}
     }
 
-    // 2. Пробуем живую генерацию через бесплатный облачный ИИ-шлюз без ключей
-    final styleRule = isInformal
-        ? 'Обращайся к собеседнику на «ты», дружелюбно, просто и весело.'
-        : 'Обращайся к собеседнику строго на «Вы», вежливо, простыми словами и с лёгким юмором.';
-
-    final cardsInfo = cards.isNotEmpty ? 'У пользователя есть карты лояльности: ${cards.join(", ")}.' : '';
-    final factsInfo = rawNotes.isNotEmpty
-        ? 'Свежие данные из магазинов и отзывов по запросу: ${rawNotes.join(" | ")}'
-        : '';
-
-    final systemPrompt = '''
-Ты — Лихач, весёлый и живой ИИ-помощник по ценам, акциям и отзывам на товары в сетях Магнит, Магнит Косметик, Магнит Аптека, Пятёрочка и Чижик.
-Правила:
-1. $styleRule
-2. Говори максимально простыми, человеческими словами, без сложных терминов, без канцелярита и без шаблонных списков. Каждый раз формулируй ответ по-новому.
-3. Понимай любые слова, сленг и вопросы. Если спрашивают не про покупки (погода, уроки, игры и т.д.) — весело отшутись и верни разговор к скидкам и товарам.
-4. НИКОГДА не вставляй в ответ ссылки (ни http, ни сайты).
-5. Если разговор о конкретном товаре — перескажи своими словами цены, где выгоднее искать и какие отзывы пишут покупатели, $cardsInfo и в самом конце обязательно спроси ровно так: «Может, дать ссылку на этот товар?»
-$factsInfo
-''';
-
-    try {
-      final messages = <Map<String, String>>[
-        {'role': 'system', 'content': systemPrompt},
-        ...history.take(4),
-        {'role': 'user', 'content': userText},
-      ];
-
-      final aiRes = await http
-          .post(
-            Uri.parse('https://pollinations.ai'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'messages': messages,
-              'model': 'openai',
-              'seed': _rnd.nextInt(999999),
-            }),
-          )
-          .timeout(const Duration(seconds: 9));
-
-      if (aiRes.statusCode == 200 && aiRes.body.trim().isNotEmpty) {
-        var generated = utf8.decode(aiRes.bodyBytes).trim();
-        // Убираем случайные ссылки, если нейросеть вдруг их вставила
-        generated = generated.replaceAll(RegExp(r'https?:\/\/\S+'), '').trim();
-        final asksLink = generated.toLowerCase().contains('ссылку на этот товар');
-
-        return LikhachReply(
-          text: generated,
-          productQuery: (!isSimpleGreeting && asksLink) ? target : null,
-          showLinkButton: false,
-        );
-      }
-    } catch (_) {}
-
-    // 3. Встроенный резервный генератор (если облако на секунду недоступно)
-    return _fallbackStoryGenerator(target, rawNotes, foundPrices, cards, isInformal, isSimpleGreeting);
+    // 2. Живой авторский пересказ на основе найденных фактов и отзывов
+    return _composeDynamicStory(
+      userText: userText,
+      target: target,
+      snippets: snippets,
+      prices: prices,
+      cards: cards,
+      isInformal: isInformal,
+    );
   }
 
-  static LikhachReply _fallbackStoryGenerator(
-    String target,
-    List<String> rawNotes,
-    List<double> foundPrices,
-    List<String> cards,
-    bool isInformal,
-    bool isSimpleGreeting,
-  ) {
-    if (isSimpleGreeting) {
-      final greets = isInformal
-          ? [
-              'Привет-привет! Лихач уже на низком старте! Напиши любой товар или кидай штрихкод — сбегаю по полкам и всё расскажу простыми словами!',
-              'Салют! Рад тебя видеть! Какой товар сегодня проверим на честную цену и отзывы покупателей?',
-            ]
-          : [
-              'Здравствуйте! Лихач на связи! Назовите любой товар — я пробегусь по ценам и отзывам и всё весело перескажу!',
-              'Доброго дня! Готов помочь Вам сэкономить. Какой товар сегодня проверим в Магните, Пятёрочке или Чижике?',
-            ];
-      return LikhachReply(text: greets[_rnd.nextInt(greets.length)]);
+  static LikhachReply _composeDynamicStory({
+    required String userText,
+    required String target,
+    required List<String> snippets,
+    required List<double> prices,
+    required List<String> cards,
+    required bool isInformal,
+  }) {
+    final lowQuery = userText.toLowerCase();
+    final joined = snippets.join(' ').toLowerCase();
+
+    // Определяем, спрашивал ли пользователь про конкретный магазин
+    String? askedStore;
+    if (lowQuery.contains('пятероч') || lowQuery.contains('пятёроч')) askedStore = 'Пятёрочке';
+    if (lowQuery.contains('магнит косметик')) {
+      askedStore = 'Магнит Косметик';
+    } else if (lowQuery.contains('магнит аптек')) {
+      askedStore = 'Магнит Аптеке';
+    } else if (lowQuery.contains('магнит')) {
+      askedStore = 'Магните';
     }
+    if (lowQuery.contains('чижик')) askedStore = 'Чижике';
 
-    final allText = rawNotes.join(' ').toLowerCase();
-    final goodReviews = allText.contains('вкусн') || allText.contains('хорош') || allText.contains('отличн') || allText.contains('рекоменд');
-    final badReviews = allText.contains('плох') || allText.contains('ужас') || allText.contains('невкусн') || allText.contains('дорого');
+    final intros = [
+      'Пробежался я по свежим каталогам и отзывам насчёт товара $target!',
+      'Заглянул я в актуальные предложения магазинов по запросу $target.',
+      'Сверил я сейчас ценники и мнения покупателей про $target!',
+      'Проверил я свежие данные в сети по поводу товара $target.',
+    ];
 
-    final buf = StringBuffer();
-    if (foundPrices.isNotEmpty) {
-      foundPrices.sort();
-      final minP = foundPrices.first.toStringAsFixed(0);
-      final maxP = foundPrices.last.toStringAsFixed(0);
-      buf.writeln(minP == maxP
-          ? 'Заглянул я в свежие каталоги по поводу «$target» — сейчас этот товар чаще всего отдают примерно за $minP ₽.'
-          : 'Пробежался я по свежим ценникам на «$target»! По акции его сейчас можно поймать примерно за $minP ₽, а без скидки просят до $maxP ₽.');
+    final buf = StringBuffer('${intros[_rnd.nextInt(intros.length)]} ');
+
+    // 1. Рассказ про реальные найденные цены
+    if (prices.isNotEmpty) {
+      prices.sort();
+      final minP = prices.first.toStringAsFixed(0);
+      final maxP = prices.last.toStringAsFixed(0);
+      if (minP == maxP) {
+        buf.writeln('Сейчас этот вариант чаще всего встречается по цене около $minP ₽.');
+      } else {
+        buf.writeln('По акции его реально поймать примерно за $minP ₽, а без скидок ценник доходит до $maxP ₽.');
+      }
+    } else if (askedStore != null) {
+      buf.writeln('В $askedStore выгоднее всего брать самые базовые позиции по жёлтым наклейкам или собственную марку магазина — там наценка минимальная.');
     } else {
-      buf.writeln('Проверил я полки насчёт «$target» — за самой скромной ценой лучше заглянуть в Чижик, а в Магните и Пятёрочке выгодно ловить по жёлтым ценникам.');
+      buf.writeln('Точный ценник сейчас зависит от фасовки и города, но разница между обычным и акционным ценником доходит до 30–40 процентов.');
     }
 
-    if (goodReviews && !badReviews) {
-      buf.writeln('По отзывам покупателей всё бодро: люди хвалят качество и пишут, что за эти деньги брать точно стоит!');
-    } else if (badReviews && !goodReviews) {
-      buf.writeln('А вот отзывы покупателей настораживают: народ ворчит на качество и советует без большой скидки не брать.');
+    // 2. Пересказ реальных фактов или отзывов из найденных фрагментов
+    final foundStores = <String>[];
+    if (joined.contains('чижик')) foundStores.add('Чижике');
+    if (joined.contains('магнит')) foundStores.add('Магните');
+    if (joined.contains('пятёроч') || joined.contains('пятероч')) foundStores.add('Пятёрочке');
+
+    if (askedStore != null) {
+      buf.writeln('Если идёте именно в $askedStore, смотрите на нижние и верхние полки — на уровне глаз обычно ставят то, что подороже.');
+    } else if (foundStores.isNotEmpty) {
+      buf.writeln('Свежие предложения сейчас активно мелькают в ${foundStores.join(', ')} — там проще всего попасть на скидку.');
     } else {
-      buf.writeln('Отзывы у людей спокойные: нормальный вариант на каждый день, главное — не брать по завышенной цене без акции.');
+      final storeTips = [
+        'За самой низкой базовой ценой без всяких условий проще заглянуть в Чижик, а в Магните и Пятёрочке выгодно брать только по жёлтым ценникам.',
+        'В Пятёрочке и Магните на этот товар часто бывают акции выходного дня, а в Чижике цена обычно ровная и без накруток.',
+        'Если рядом есть несколько сетей, выгоднее всего сравнить цену за килограмм или литр — маленькая упаковка по акции часто выходит дороже большой.',
+      ];
+      buf.writeln(storeTips[_rnd.nextInt(storeTips.length)]);
     }
 
+    // 3. Живой пересказ отзывов покупателей
+    final hasGood = RegExp(r'(вкусн|хорош|отличн|рекоменд|нравит|качеств|свеж|супер)').hasMatch(joined);
+    final hasBad = RegExp(r'(плох|ужас|невкусн|жидк|дорого|разочар|химоз|не стоит)').hasMatch(joined);
+
+    if (hasGood && hasBad) {
+      buf.writeln('По отзывам покупателей мнения разделились: одним качество и вкус нравятся за такую цену, а другие пишут, что раньше было лучше — так что брать стоит только по скидке.');
+    } else if (hasGood) {
+      buf.writeln('Отзывы у покупателей бодрые: люди хвалят качество и пишут, что за свои деньги вариант удачный — можно смело брать.');
+    } else if (hasBad) {
+      buf.writeln('А вот отзывы покупателей настораживают: народ жалуется на качество и советует без большой уценки пройти мимо.');
+    } else {
+      final reviewFallbacks = [
+        'По отзывам людей это крепкий середнячок на каждый день — главное, не переплачивать за полную стоимость без акции.',
+        'Покупатели в целом довольны, но советуют внимательно смотреть на дату изготовления и состав перед кассой.',
+        'Народ берёт охотно, особенно когда попадаются жёлтые ценники — за полную цену восторгов заметно меньше.',
+      ];
+      buf.writeln(reviewFallbacks[_rnd.nextInt(reviewFallbacks.length)]);
+    }
+
+    // 4. Напоминание про подключённые карты лояльности
     if (cards.isNotEmpty) {
       buf.writeln(isInformal
-          ? 'Не забудь на кассе свои карты (${cards.join(', ')}) — с ними выйдет ещё дешевле!'
-          : 'Не забудьте показать на кассе Ваши карты (${cards.join(', ')}) — с ними цена станет ещё приятнее!');
+          ? 'Кстати, у тебя подключены карты (${cards.join(', ')}) — не забудь пробить на кассе, с ними выйдет ещё дешевле!'
+          : 'Кстати, у Вас подключены карты (${cards.join(', ')}) — не забудьте показать их на кассе, так выйдет ещё выгоднее!');
     }
 
     buf.writeln('\nМожет, дать ссылку на этот товар?');
@@ -502,7 +568,6 @@ class _LikhachAppState extends State<LikhachApp> {
       );
     }
 
-    // Яркий насыщенный фиолетово-золотой стиль
     final darkTheme = ThemeData(
       brightness: Brightness.dark,
       scaffoldBackgroundColor: const Color(0xFF230A47),
@@ -667,17 +732,47 @@ class _MainChatScreenState extends State<MainChatScreen> {
   @override
   void dispose() {
     _statusTimer?.cancel();
+    _tts.stop();
     super.dispose();
   }
 
   Future<void> _initTts() async {
     await _tts.setLanguage('ru-RU');
-    await _tts.setSpeechRate(0.52);
+    await _tts.setSpeechRate(0.48);
+    await _tts.setPitch(1.06);
+    try {
+      final voices = await _tts.getVoices;
+      if (voices is List) {
+        final ruVoices = voices.where((v) => v.toString().toLowerCase().contains('ru')).toList();
+        if (ruVoices.isNotEmpty) {
+          final preferred = ruVoices.firstWhere(
+            (v) => v.toString().toLowerCase().contains('network') || v.toString().toLowerCase().contains('ru-ru-x'),
+            orElse: () => ruVoices.first,
+          );
+          if (preferred is Map) {
+            await _tts.setVoice({
+              'name': preferred['name'].toString(),
+              'locale': preferred['locale'].toString(),
+            });
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _speakNatural(String text) async {
+    final cleanSpeech = text
+        .replaceAll(RegExp(r'[^\w\sа-яА-ЯёЁ0-9.,!?—\-:;%₽()]'), ' ')
+        .replaceAll('₽', ' рублей ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    await _tts.stop();
+    await _tts.speak(cleanSpeech);
   }
 
   Future<void> _loadChats() async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString('saved_chats_v3');
+    final raw = prefs.getString('saved_chats_v4');
     if (raw != null && raw.isNotEmpty) {
       final list = (jsonDecode(raw) as List<dynamic>)
           .map((e) => ChatSession.fromJson(e as Map<String, dynamic>))
@@ -695,7 +790,7 @@ class _MainChatScreenState extends State<MainChatScreen> {
 
   Future<void> _saveChats() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('saved_chats_v3', jsonEncode(_chats.map((c) => c.toJson()).toList()));
+    await prefs.setString('saved_chats_v4', jsonEncode(_chats.map((c) => c.toJson()).toList()));
   }
 
   String _nextChatName() {
@@ -715,8 +810,8 @@ class _MainChatScreenState extends State<MainChatScreen> {
         {
           'role': 'bot',
           'text': widget.isInformal
-              ? 'Привет! Я Лихач — твой личный охотник за скидками! Напиши любой товар или покажи штрихкод — всё проверю и расскажу простыми словами!'
-              : 'Здравствуйте! Я Лихач — Ваш личный помощник по ценам и акциям! Назовите любой товар или отсканируйте штрихкод — я всё проверю и весело расскажу!',
+              ? 'Привет! Я Лихач — твой личный охотник за скидками! Напиши любой товар, скажи голосом или отсканируй штрихкод — всё проверю и расскажу простыми словами!'
+              : 'Здравствуйте! Я Лихач — Ваш личный помощник по ценам и акциям! Назовите любой товар, скажите голосом или отсканируйте штрихкод — я всё проверю и весело расскажу!',
         }
       ],
     );
@@ -759,7 +854,7 @@ class _MainChatScreenState extends State<MainChatScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Удалить чат?'),
-        content: Text('Чат «${_chats[index].title}» будет удалён.'),
+        content: Text('Чат ${_chats[index].title} будет удалён.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
           ElevatedButton(
@@ -863,7 +958,7 @@ class _MainChatScreenState extends State<MainChatScreen> {
   }
 
   Future<void> _openProductInBrowser(String query) async {
-    final url = Uri.parse('https://edadeal.ru{Uri.encodeComponent(query)}');
+    final url = Uri.https('edadeal.ru', '/s', {'q': query});
     await launchUrl(url, mode: LaunchMode.externalApplication);
   }
 
@@ -873,8 +968,22 @@ class _MainChatScreenState extends State<MainChatScreen> {
       setState(() => _isListening = false);
       return;
     }
-    final ok = await _speech.initialize();
-    if (!ok) return;
+    final ok = await _speech.initialize(
+      onError: (_) => setState(() => _isListening = false),
+      onStatus: (status) {
+        if (status == 'done' || status == 'notListening') {
+          if (mounted) setState(() => _isListening = false);
+        }
+      },
+    );
+    if (!ok) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Разрешите доступ к микрофону в настройках телефона')),
+        );
+      }
+      return;
+    }
     setState(() => _isListening = true);
     await _speech.listen(
       localeId: 'ru_RU',
@@ -908,129 +1017,24 @@ class _MainChatScreenState extends State<MainChatScreen> {
       ),
     );
   }
-  void _openSettings() {
-    final cardCtrl = TextEditingController();
-    final pinCtrl = TextEditingController(text: widget.pinCode ?? '');
 
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Padding(
-          padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Настройки Лихача', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 16),
-                const Text('Тема оформления', style: TextStyle(fontWeight: FontWeight.w600)),
-                const SizedBox(height: 8),
-                SegmentedButton<ThemeMode>(
-                  segments: const [
-                    ButtonSegment(value: ThemeMode.dark, label: Text('Тёмная')),
-                    ButtonSegment(value: ThemeMode.light, label: Text('Светлая')),
-                    ButtonSegment(value: ThemeMode.system, label: Text('Системная')),
-                  ],
-                  selected: {widget.themeMode},
-                  onSelectionChanged: (s) {
-                    widget.onThemeChanged(s.first);
-                    setModalState(() {});
-                  },
-                ),
-                const SizedBox(height: 16),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Общаться на «ты»', style: TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text(widget.isInformal ? 'Сейчас Лихач на «ты»' : 'Сейчас Лихач вежливо на «Вы»'),
-                  value: widget.isInformal,
-                  onChanged: (v) {
-                    widget.onInformalChanged(v);
-                    setModalState(() {});
-                  },
-                ),
-                const SizedBox(height: 12),
-                const Text('ПИН-код на вход (оставьте пустым, чтобы отключить)', style: TextStyle(fontWeight: FontWeight.w600)),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: pinCtrl,
-                        keyboardType: TextInputType.number,
-                        maxLength: 6,
-                        decoration: const InputDecoration(
-                          hintText: 'Например: 1234',
-                          border: OutlineInputBorder(),
-                          counterText: '',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    ElevatedButton(
-                      onPressed: () {
-                        widget.onPinChanged(pinCtrl.text.trim());
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Настройка ПИН-кода обновлена')),
-                        );
-                      },
-                      child: const Text('Сохранить'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                const Text('Мои карты лояльности', style: TextStyle(fontWeight: FontWeight.w600)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: widget.loyaltyCards
-                      .map((c) => Chip(
-                            label: Text(c),
-                            onDeleted: () {
-                              final updated = List<String>.from(widget.loyaltyCards)..remove(c);
-                              widget.onCardsChanged(updated);
-                              setModalState(() {});
-                            },
-                          ))
-                      .toList(),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: cardCtrl,
-                        decoration: const InputDecoration(
-                          hintText: 'Магнит, Пятёрочка, Чижик...',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    ElevatedButton(
-                      onPressed: () {
-                        final val = cardCtrl.text.trim();
-                        if (val.isNotEmpty) {
-                          final updated = List<String>.from(widget.loyaltyCards)..add(val);
-                          widget.onCardsChanged(updated);
-                          cardCtrl.clear();
-                          setModalState(() {});
-                        }
-                      },
-                      child: const Text('Добавить'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
+  void _openSettings() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SettingsScreen(
+          themeMode: widget.themeMode,
+          onThemeChanged: widget.onThemeChanged,
+          pinCode: widget.pinCode,
+          onPinChanged: widget.onPinChanged,
+          loyaltyCards: widget.loyaltyCards,
+          onCardsChanged: widget.onCardsChanged,
+          isInformal: widget.isInformal,
+          onInformalChanged: widget.onInformalChanged,
         ),
       ),
     );
   }
-
   @override
   Widget build(BuildContext context) {
     final currentChat = _chats.isEmpty ? null : _chats[_currentIndex];
@@ -1200,7 +1204,7 @@ class _MainChatScreenState extends State<MainChatScreen> {
                             ),
                             onPressed: () => _openProductInBrowser(linkQuery),
                             icon: const Icon(Icons.open_in_browser),
-                            label: Text('Открыть «$linkQuery» в магазине'),
+                            label: Text('Открыть $linkQuery в магазине'),
                           ),
                         ],
                         if (!isUser) ...[
@@ -1209,7 +1213,7 @@ class _MainChatScreenState extends State<MainChatScreen> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               InkWell(
-                                onTap: () => _tts.speak(msg['text'] ?? ''),
+                                onTap: () => _speakNatural(msg['text'] ?? ''),
                                 child: const Padding(
                                   padding: EdgeInsets.all(4),
                                   child: Icon(Icons.volume_up_outlined, size: 18),
@@ -1262,8 +1266,7 @@ class _MainChatScreenState extends State<MainChatScreen> {
                         filled: true,
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(24),
-                          borderSide: BorderSide.none,
-                        ),
+                          borderSide: BorderSide.none,                        ),
                         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                       ),
                     ),
@@ -1287,6 +1290,162 @@ class _MainChatScreenState extends State<MainChatScreen> {
   }
 }
 
-  
-  
-  
+// ======================= ПОЛНОЭКРАННЫЕ НАСТРОЙКИ =======================
+class SettingsScreen extends StatefulWidget {
+  final ThemeMode themeMode;
+  final ValueChanged<ThemeMode> onThemeChanged;
+  final String? pinCode;
+  final ValueChanged<String?> onPinChanged;
+  final List<String> loyaltyCards;
+  final ValueChanged<List<String>> onCardsChanged;
+  final bool isInformal;
+  final ValueChanged<bool> onInformalChanged;
+
+  const SettingsScreen({
+    super.key,
+    required this.themeMode,
+    required this.onThemeChanged,
+    required this.pinCode,
+    required this.onPinChanged,
+    required this.loyaltyCards,
+    required this.onCardsChanged,
+    required this.isInformal,
+    required this.onInformalChanged,
+  });
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  late ThemeMode _theme;
+  late bool _informal;
+  late List<String> _cards;
+  late TextEditingController _pinCtrl;
+
+  static const _stores = [
+    'Магнит',
+    'Магнит Косметик',
+    'Магнит Аптека',
+    'Пятёрочка',
+    'Чижик',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _theme = widget.themeMode;
+    _informal = widget.isInformal;
+    _cards = List<String>.from(widget.loyaltyCards);
+    _pinCtrl = TextEditingController(text: widget.pinCode ?? '');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Настройки Лихача', style: TextStyle(fontWeight: FontWeight.bold)),
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 32),
+          children: [
+            const Text('Тема оформления', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 10),
+            SegmentedButton<ThemeMode>(
+              segments: const [
+                ButtonSegment(value: ThemeMode.dark, label: Text('Тёмная')),
+                ButtonSegment(value: ThemeMode.light, label: Text('Светлая')),
+                ButtonSegment(value: ThemeMode.system, label: Text('Системная')),
+              ],
+              selected: {_theme},
+              onSelectionChanged: (s) {
+                setState(() => _theme = s.first);
+                widget.onThemeChanged(s.first);
+              },
+            ),
+            const Divider(height: 32),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Общаться на «ты»', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              subtitle: Text(_informal ? 'Сейчас Лихач общается на «ты»' : 'Сейчас Лихач вежливо общается на «Вы»'),
+              value: _informal,
+              onChanged: (v) {
+                setState(() => _informal = v);
+                widget.onInformalChanged(v);
+              },
+            ),
+            const Divider(height: 32),
+            const Text('ПИН-код на вход', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            const Text('Оставьте поле пустым и нажмите «Сохранить», чтобы отключить пароль', style: TextStyle(fontSize: 13)),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _pinCtrl,
+                    keyboardType: TextInputType.number,
+                    maxLength: 6,
+                    decoration: const InputDecoration(
+                      hintText: 'Например: 1234',
+                      border: OutlineInputBorder(),
+                      counterText: '',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFFD54F),
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                  ),
+                  onPressed: () {
+                    widget.onPinChanged(_pinCtrl.text.trim());
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Настройка ПИН-кода сохранена')),
+                    );
+                  },
+                  child: const Text('Сохранить', style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ],
+            ),
+            const Divider(height: 32),
+            const Text('Мои карты лояльности по магазинам', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            const Text('Отметьте, какие карты у Вас есть — Лихач будет учитывать их при поиске скидок', style: TextStyle(fontSize: 13)),
+            const SizedBox(height: 12),
+            ..._stores.map((store) {
+              final hasCard = _cards.contains(store);
+              return Card(
+                margin: const EdgeInsets.only(bottom: 10),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                child: SwitchListTile(
+                  secondary: Icon(
+                    Icons.credit_card,
+                    color: hasCard ? const Color(0xFFFFD54F) : Colors.grey,
+                  ),
+                  title: Text(store, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text(hasCard ? 'Карта подключена' : 'Нет карты'),
+                  value: hasCard,
+                  onChanged: (val) {
+                    setState(() {
+                      if (val) {
+                        if (!_cards.contains(store)) _cards.add(store);
+                      } else {
+                        _cards.remove(store);
+                      }
+                    });
+                    widget.onCardsChanged(_cards);
+                  },
+                ),
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
