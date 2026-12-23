@@ -9,6 +9,9 @@ jobs:
         with:
           channel: 'stable'
       - run: flutter create . --platforms=android
+      - run: |
+          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <uses-permission android:name="android.permission.CAMERA"\/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/android:label="likhach"/android:label="Лихач"/' android/app/src/main/AndroidManifest.xml
       - run: flutter pub get
       - run: dart run flutter_launcher_icons
       - run: flutter build apk --release
